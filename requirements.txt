@@ -1,0 +1,4 @@
+requests>=2.31.0
+kagglehub>=1.0.3
+yt-dlp>=2024.12.13
+
