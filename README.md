@@ -127,3 +127,28 @@ data/vendor_seed/
 
 `python main.py public` 默认下载 Kaggle 上的 `muki2003/yolo-drone-detection-dataset`。该数据集包含 1359 张图片及 YOLO 格式的无人机标注，适合作为高精度种子集，再与爬虫得到的高召回原始池混合，最后通过模型或人工清理语义噪声。
 
+## VLM 图像过滤
+
+先用 llama.cpp 加载支持视觉的多模态 GGUF 模型，例如 Qwen3-VL，并启动 OpenAI 兼容的
+`llama-server`。然后按所有数据目录中的 `manifest.jsonl` 去重并过滤图片：
+
+```bash
+python main.py filter --data-dir data --output data/vlm_filtered --workers 4
+```
+
+项目根目录的 `run_vlm_filter.sh` 封装了这次实际使用的 Qwen3-VL-8B 启动参数和过滤命令：
+
+```bash
+./run_vlm_filter.sh
+./run_vlm_filter.sh --limit 20
+```
+
+脚本会自动加载 `/data/llm/qwen3-vl-8b` 中的模型，使用 `/code/llama.cpp` 中的 CUDA
+运行时；如果检测到同地址已有服务，会直接复用。通过环境变量可覆盖 `MODEL_PATH`、
+`MMPROJ_PATH`、`LLAMA_BIN_DIR`、`CUDA_LIB_DIR`、`WORKERS`、`DATA_DIR` 和 `OUTPUT_DIR`。
+
+结果按 `accepted`（可标注无人机正样本）、`review`（需人工复核）、`hard_negative`
+（可用的空中易混淆负样本）和 `rejected`（无关或不可标注）分开保存。
+`results.csv`、`results.jsonl` 和 `summary.json` 记录每张图的模型分类、可见性、置信度和原因。
+重复运行会从已有的 `results.jsonl` 断点续跑，并且按 SHA-256 跨数据集去重。
+

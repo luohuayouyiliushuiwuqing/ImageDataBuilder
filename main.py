@@ -11,10 +11,13 @@ import re
 import sys
 from pathlib import Path
 
+import requests
+
 from image_data_builder.crawler import crawl
 from image_data_builder.queries import group_counts, select_queries
 from image_data_builder.video import collect_video_urls, extract_video_frames
 from image_data_builder.vendors import VENDOR_SITES, crawl_vendors, vendor_choices
+from image_data_builder.vlm_filter import filter_images
 
 
 def _query_slug(query: str) -> str:
@@ -282,6 +285,63 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     public_parser.set_defaults(_handler=_download_public_dataset)
 
+    filter_parser = subparsers.add_parser(
+        "filter",
+        help="用本地 llama.cpp VLM 服务按图像内容过滤候选图片。",
+    )
+    filter_parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path("data"),
+        help="包含各数据集 manifest.jsonl 的目录，默认 data/。",
+    )
+    filter_parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("data/vlm_filtered"),
+        help="过滤结果目录，默认 data/vlm_filtered/。",
+    )
+    filter_parser.add_argument(
+        "--server-url",
+        default="http://127.0.0.1:8081",
+        help="llama.cpp server 地址，默认 http://127.0.0.1:8081。",
+    )
+    filter_parser.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help="并发推理请求数，默认 4。",
+    )
+    filter_parser.add_argument(
+        "--timeout",
+        type=float,
+        default=240.0,
+        help="单次推理请求超时秒数，默认 240。",
+    )
+    filter_parser.add_argument(
+        "--retries",
+        type=int,
+        default=2,
+        help="单图推理失败重试次数，默认 2。",
+    )
+    filter_parser.add_argument(
+        "--confidence",
+        type=float,
+        default=0.65,
+        help="接受为无人机正样本的最低置信度，默认 0.65。",
+    )
+    filter_parser.add_argument(
+        "--limit",
+        type=int,
+        help="只处理前 N 张唯一图片，用于连通性测试。",
+    )
+    filter_parser.add_argument(
+        "--no-copy",
+        action="store_true",
+        help="只生成清单，不复制分类后的图片。",
+    )
+    filter_parser.set_defaults(_handler=_run_filter)
+
     video_parser = subparsers.add_parser(
         "video",
         help="搜索 Bilibili 视频或读取视频 URL，并批量抽帧。",
@@ -505,6 +565,27 @@ def _run_vendor(args: argparse.Namespace) -> int:
         retries=args.retries,
         max_bytes=args.max_bytes,
     )
+
+
+def _run_filter(args: argparse.Namespace) -> int:
+    if args.limit is not None and args.limit < 1:
+        print("--limit 必须大于 0。", file=sys.stderr)
+        return 2
+    try:
+        return filter_images(
+            data_dir=args.data_dir,
+            output_dir=args.output,
+            server_url=args.server_url,
+            workers=args.workers,
+            timeout=args.timeout,
+            retries=args.retries,
+            acceptance_confidence=args.confidence,
+            copy_images=not args.no_copy,
+            limit=args.limit,
+        )
+    except (OSError, RuntimeError, ValueError, requests.RequestException) as exc:
+        print(f"VLM 过滤失败: {exc}", file=sys.stderr)
+        return 1
 
 
 def main(argv: list[str] | None = None) -> int:
